@@ -56,10 +56,11 @@ static void redraw(SDL_Renderer* ren, SDL_Texture* tex) {
         .temperature = 25,
         .voltage = 2920,
         .ssid = "NRF_EPD_84AC",
-        .schedule_count = 2,
+        .schedule_count = 3,
         .schedules = {
             {g_display_time + 3600, g_display_time + 7200, "面包"},
             {g_display_time + 86400 + 9 * 3600, g_display_time + 3 * 86400 + 18 * 3600, "牛奶"},
+            {g_display_time + 2 * 86400 + 14 * 3600, g_display_time + 2 * 86400 + 15 * 3600, "巧克力"},
         },
         .food_count = 4,
         .foods = {

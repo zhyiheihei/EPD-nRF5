@@ -45,6 +45,8 @@ typedef struct {
 
 static epd_dashboard_data_t m_dashboard;
 static epd_dashboard_data_t m_dashboard_staging;
+// 上电后是否已经整屏刷过一次：局部刷新依赖控制器里的基准帧，没有基准帧就会刷出黑块
+static bool m_panel_has_baseline;
 static uint32_t m_connect_count = 0;        /**< 本次运行累计 BLE 连接次数 */
 static uint8_t m_last_disconnect_reason = 0; /**< 最近一次断开的 HCI 状态码 */
 
@@ -115,7 +117,10 @@ static void epd_gui_render(ble_epd_t* p_epd, uint32_t render_timestamp, bool ref
     if (err_code == NRF_SUCCESS && dev_name_len > 0) data.ssid[dev_name_len] = '\0';
 
     DrawGUI(&data, (buffer_callback)epd->drv->write_image, epd);
-    if (refresh) epd->drv->refresh(epd);
+    if (refresh) {
+        epd->drv->refresh(epd);
+        m_panel_has_baseline = true;
+    }
     if (hold) {
         // 看板 BEGIN 渲染：保持面板供电，后续 BITMAP 阶段与 COMMIT 刷新仍需 SPI；
         // 供电释放由 COMMIT（SLEEP 标志）或断开收尾负责。
@@ -134,15 +139,20 @@ static void epd_gui_update(void* p_event_data, uint16_t event_size) {
     epd_gui_render(event->p_epd, event->timestamp, true, false);
 }
 
+// 日程/食品标题位图的贴图位置由 GUI 的布局函数给出（GUI.h），两边不会走偏
+_Static_assert(GUI_MAX_SCHEDULES == EPD_DASH_MAX_SCHEDULES, "GUI 日程行数与协议上限不一致");
+_Static_assert(GUI_MAX_FOODS == EPD_DASH_MAX_FOODS, "GUI 食品行数与协议上限不一致");
+
 static bool dash_asset_position(uint8_t asset, uint16_t* x, uint16_t* y) {
-    if (asset <= EPD_DASH_ASSET_SCHEDULE_1) {
-        *x = 444;
-        *y = 80 + asset * 68;
+    if (asset <= EPD_DASH_ASSET_SCHEDULE_2) {
+        *x = (uint16_t)GUI_DashboardScheduleTitleX();
+        *y = (uint16_t)GUI_DashboardScheduleTitleY(asset);
         return true;
     }
     if (asset >= EPD_DASH_ASSET_FOOD_0 && asset <= EPD_DASH_ASSET_FOOD_3) {
-        *x = 488;
-        *y = 246 + (asset - EPD_DASH_ASSET_FOOD_0) * 64;
+        uint8_t row = asset - EPD_DASH_ASSET_FOOD_0;
+        *x = (uint16_t)GUI_DashboardFoodNameX();
+        *y = (uint16_t)GUI_DashboardFoodNameY(row);
         return true;
     }
     return false;
@@ -351,15 +361,18 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
             p_epd->config.week_start = m_dashboard.week_start;
             epd_update_display_mode(p_epd, MODE_CALENDAR);
             dash_response(p_epd, tx, EPD_CMD_DASH_COMMIT, EPD_DASH_STATUS_OK, NULL, 0);
-            if (p_data[3] & EPD_DASH_COMMIT_PARTIAL) {
+            if (epd_dash_want_partial(p_data[3], m_panel_has_baseline)) {
                 // 局部刷新：只更新食品面板内容区，避开红/白区域的全屏闪烁
                 if (p_epd->epd->drv->refresh_partial && p_epd->epd->width == 800 && p_epd->epd->height == 480)
-                    p_epd->epd->drv->refresh_partial(p_epd->epd, EPD_DASH_PARTIAL_X, EPD_DASH_PARTIAL_Y,
-                                                  EPD_DASH_PARTIAL_W, EPD_DASH_PARTIAL_H);
+                    p_epd->epd->drv->refresh_partial(p_epd->epd, GUI_DASH_PARTIAL_X, GUI_DASH_PARTIAL_Y,
+                                                    GUI_DASH_PARTIAL_W, GUI_DASH_PARTIAL_H);
                 else if (p_data[3] & EPD_DASH_COMMIT_REFRESH)
                     p_epd->epd->drv->refresh(p_epd->epd);
-            } else if (p_data[3] & EPD_DASH_COMMIT_REFRESH)
+            } else if (p_data[3] & (EPD_DASH_COMMIT_REFRESH | EPD_DASH_COMMIT_PARTIAL)) {
+                // 没有基准帧时的局部请求也走整屏刷：顺带把基准帧建立起来
                 p_epd->epd->drv->refresh(p_epd->epd);
+                m_panel_has_baseline = true;
+            }
             if (p_data[3] & EPD_DASH_COMMIT_SLEEP) {
                 p_epd->epd->drv->sleep(p_epd->epd);
                 nrf_delay_ms(200);

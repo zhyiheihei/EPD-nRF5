@@ -319,6 +319,35 @@ static void DrawPanelTitle(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, c
     DrawDashboardText(gfx, x + 14, y + 23, title, GFX_BLACK);
 }
 
+// 行高向上取整到底，剩余几像素平均留在行内（不缩字，只挤行距）
+static int16_t dash_schedule_row_h(void) { return (GUI_DASH_SCHEDULE_H - GUI_DASH_TITLE_H) / GUI_MAX_SCHEDULES; }
+
+static int16_t dash_schedule_row_y(uint8_t row) {
+    return GUI_DASH_SCHEDULE_Y + GUI_DASH_TITLE_H + row * dash_schedule_row_h();
+}
+
+static int16_t dash_food_row_h(void) { return (GUI_DASH_FOOD_H - GUI_DASH_TITLE_H) / GUI_MAX_FOODS; }
+
+static int16_t dash_food_row_y(uint8_t row) { return GUI_DASH_FOOD_Y + GUI_DASH_TITLE_H + row * dash_food_row_h(); }
+
+int16_t GUI_DashboardScheduleTitleX(void) { return GUI_DASH_PANEL_X + 14; }
+
+int16_t GUI_DashboardScheduleTitleY(uint8_t row) {
+    return dash_schedule_row_y(row) + GUI_DASH_TEXT_TOP + GUI_DASH_TEXT_H + GUI_DASH_TITLE_GAP;
+}
+
+int16_t GUI_DashboardFoodNameX(void) { return GUI_DASH_PANEL_X + 58; }
+
+int16_t GUI_DashboardFoodNameY(uint8_t row) {
+    // 行内垂直居中；+1 让 20px 位图里的字与本机绘制的同排文字对齐（位图内字再居中 2px）
+    return dash_food_row_y(row) + (dash_food_row_h() - GUI_DASH_BITMAP_H + 1) / 2;
+}
+
+// 位图内文字（服务端用 height//2 居中绘制）对应的基线
+static int16_t dash_bitmap_text_baseline(int16_t bitmap_y, int16_t ascent) {
+    return bitmap_y + (GUI_DASH_BITMAP_H - GUI_DASH_TEXT_H) / 2 + ascent;
+}
+
 /** 日程行的时间文本：跨天画「起 月/日 时:分-止 月/日 时:分」，当天只画开始。
  *  静态缓冲，调用点在渲染循环里串行使用。 */
 const char* GUI_FormatScheduleLine(uint32_t start_time, uint32_t end_time) {
@@ -351,18 +380,19 @@ static void DrawSchedulePanel(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w
         return;
     }
 
-    uint8_t count = data->schedule_count > 2 ? 2 : data->schedule_count;
-    const int16_t content_y = y + 34;
-    const int16_t row_h = (h - 34) / 2;
-    const int16_t line_h = GFX_getFontHeight(gfx);
+    uint8_t count = data->schedule_count > GUI_MAX_SCHEDULES ? GUI_MAX_SCHEDULES : data->schedule_count;
+    const int16_t row_h = dash_schedule_row_h();
     const int16_t ascent = GFX_getFontAscent(gfx);
     for (uint8_t i = 0; i < count; i++) {
-        int16_t row_y = content_y + i * row_h;
-        int16_t text_y = row_y + (row_h - (2 * line_h + 4)) / 2 + ascent;
+        int16_t row_y = dash_schedule_row_y(i);
+        int16_t time_y = row_y + GUI_DASH_TEXT_TOP + ascent;
         GFX_setTextColor(gfx, GFX_RED, GFX_WHITE);
-        GFX_setCursor(gfx, x + 14, text_y);
+        GFX_setCursor(gfx, GUI_DashboardScheduleTitleX(), time_y);
         GFX_printf(gfx, "%s", GUI_FormatScheduleLine(data->schedules[i].start_time, data->schedules[i].end_time));
-        DrawDashboardText(gfx, x + 14, text_y + line_h + 4, data->schedules[i].title, GFX_BLACK);
+        // 设备上标题由上位机位图贴上去；模拟器/调试路径自带标题，画在与位图文字一致的位置
+        DrawDashboardText(gfx, GUI_DashboardScheduleTitleX(),
+                          dash_bitmap_text_baseline(GUI_DashboardScheduleTitleY(i), ascent), data->schedules[i].title,
+                          GFX_BLACK);
         if (i + 1 < count)
             GFX_drawDottedLine(gfx, x + 14, row_y + row_h - 1, x + w - 14, row_y + row_h - 1, GFX_BLACK, 1, 4);
     }
@@ -413,10 +443,9 @@ static void DrawFoodPanel(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, in
 
     uint8_t count = data->food_count > GUI_MAX_FOODS ? GUI_MAX_FOODS : data->food_count;
     bool used[GUI_MAX_FOODS] = {false};
-    const int16_t content_y = y + 34;
-    const int16_t row_h = (h - 34) / GUI_MAX_FOODS;
+    const int16_t row_h = dash_food_row_h();
     GFX_setFont(gfx, u8g2_font_wqy12_t_dashboard);
-    const int16_t text_baseline_offset = (row_h - GFX_getFontHeight(gfx)) / 2 + GFX_getFontAscent(gfx);
+    const int16_t ascent = GFX_getFontAscent(gfx);
     for (uint8_t row = 0; row < count; row++) {
         uint8_t nearest = 0xFF;
         for (uint8_t i = 0; i < count; i++) {
@@ -427,9 +456,9 @@ static void DrawFoodPanel(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, in
 
         int32_t seconds = (int32_t)data->foods[nearest].expires_at - (int32_t)data->timestamp;
         int32_t days = seconds >= 0 ? (seconds + 86399) / 86400 : seconds / 86400;
-        int16_t row_y = content_y + row * row_h;
+        int16_t row_y = dash_food_row_y(row);
         int16_t icon_y = row_y + (row_h - 30) / 2;
-        int16_t text_y = row_y + text_baseline_offset;
+        int16_t text_y = dash_bitmap_text_baseline(GUI_DashboardFoodNameY(row), ascent);
         uint16_t color = days <= 2 ? GFX_RED : GFX_BLACK;
 
         GFX_fillCircle(gfx, x + 13, row_y + row_h / 2, 2, color);
@@ -439,7 +468,7 @@ static void DrawFoodPanel(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, in
             DrawFoodIcon(gfx, x + 22, icon_y, color);
         }
 
-        DrawDashboardText(gfx, x + 58, text_y, data->foods[nearest].name, GFX_BLACK);
+        DrawDashboardText(gfx, GUI_DashboardFoodNameX(), text_y, data->foods[nearest].name, GFX_BLACK);
 
         char remain[18] = {0};
         if (days < 0)
@@ -454,16 +483,12 @@ static void DrawFoodPanel(Adafruit_GFX* gfx, int16_t x, int16_t y, int16_t w, in
 }
 
 static void DrawDashboard(Adafruit_GFX* gfx, tm_t* tm, struct Lunar_Date* Lunar, gui_data_t* data) {
-    const int16_t calendar_width = 420;
-    const int16_t panel_x = 430;
-    const int16_t panel_width = data->width - panel_x - 10;
-
     gui_data_t calendar_data = *data;
-    calendar_data.width = calendar_width;
+    calendar_data.width = GUI_DASH_DIVIDER_X - 4;
     DrawCalendar(gfx, tm, Lunar, &calendar_data);
-    GFX_drawFastVLine(gfx, 424, 10, data->height - 20, GFX_BLACK);
-    DrawSchedulePanel(gfx, panel_x, 10, panel_width, 170, data);
-    DrawFoodPanel(gfx, panel_x, 190, panel_width, data->height - 200, data);
+    GFX_drawFastVLine(gfx, GUI_DASH_DIVIDER_X, 10, data->height - 20, GFX_BLACK);
+    DrawSchedulePanel(gfx, GUI_DASH_PANEL_X, GUI_DASH_SCHEDULE_Y, GUI_DASH_PANEL_WIDTH, GUI_DASH_SCHEDULE_H, data);
+    DrawFoodPanel(gfx, GUI_DASH_PANEL_X, GUI_DASH_FOOD_Y, GUI_DASH_PANEL_WIDTH, GUI_DASH_FOOD_H, data);
 }
 
 #if 0  // Clock mode is not part of the dedicated dashboard firmware.

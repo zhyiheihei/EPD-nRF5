@@ -1,10 +1,11 @@
 #ifndef __EPD_DASHBOARD_PROTOCOL_H__
 #define __EPD_DASHBOARD_PROTOCOL_H__
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define EPD_DASH_PROTOCOL_VERSION 0x01
-#define EPD_DASH_MAX_SCHEDULES 2
+#define EPD_DASH_MAX_SCHEDULES 3
 #define EPD_DASH_MAX_FOODS 4
 #define EPD_DASH_MAX_BITMAP_BYTES 1024
 
@@ -37,6 +38,7 @@ typedef enum {
 typedef enum {
     EPD_DASH_ASSET_SCHEDULE_0 = 0x00,
     EPD_DASH_ASSET_SCHEDULE_1 = 0x01,
+    EPD_DASH_ASSET_SCHEDULE_2 = 0x02,
     EPD_DASH_ASSET_FOOD_0 = 0x10,
     EPD_DASH_ASSET_FOOD_1 = 0x11,
     EPD_DASH_ASSET_FOOD_2 = 0x12,
@@ -68,12 +70,11 @@ enum {
     EPD_DASH_COMMIT_PARTIAL = 0x04,
 };
 
-// 局部刷新区域：800x480 看板布局下食品面板的四行内容区（名称/图标/倒计时），
-// 与 GUI.c DrawDashboard 的 DrawFoodPanel(panel_x=430, y=190, w=360, h=280) 对齐，
-// 刻意避开顶部的红色标题线，使局部窗口内仅含黑白像素。
-#define EPD_DASH_PARTIAL_X 424
-#define EPD_DASH_PARTIAL_Y 216
-#define EPD_DASH_PARTIAL_W 372
-#define EPD_DASH_PARTIAL_H 260
+/** 局部刷新只有在面板已有一帧完整内容时才有效。
+ *  上电/复位/OTA 后控制器里没有基准帧，局部刷新只按窗口重画，
+ *  结果是把窗口驱动成一片黑——这时必须退回整屏刷新。 */
+static inline bool epd_dash_want_partial(uint8_t commit_flags, bool panel_has_baseline) {
+    return (commit_flags & EPD_DASH_COMMIT_PARTIAL) != 0 && panel_has_baseline;
+}
 
 #endif

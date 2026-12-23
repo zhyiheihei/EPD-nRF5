@@ -137,7 +137,7 @@ async function sendDashboardTextBitmaps() {
     const timezone = -new Date().getTimezoneOffset();
     const schedules = [];
     const foods = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const title = document.getElementById(`dash-schedule-${i}`).value.trim();
       const input = document.getElementById(`dash-schedule-time-${i}`).value;
       if (title && input) schedules.push({ slot: i, title, start: Math.floor(new Date(input).getTime() / 1000) });

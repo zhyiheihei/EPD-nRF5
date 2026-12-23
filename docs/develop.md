@@ -78,8 +78,10 @@ Then `cd` to the project directory and execute `make` to build `build/emu/emulat
 **Usage:** run `./build/emu/emulator` (space switches clock/calendar mode, `R` toggles red/black/white, `W` changes the week start, arrow keys adjust date/month). Running `./build/emu/emulator out.ppm` renders a frame to a PPM image headlessly and exits, which is also used as a CI smoke test.
 
 **Host-side tests:** `make -f Makefile.test test` builds two host binaries with the system `gcc`:
-`build/test-schedule` (pure formatting helpers such as `GUI_FormatScheduleLine`) and
-`build/test-rle` (the firmware RLE decoder in `EPD/EPD_rle.c`). The RLE vectors in
+`build/test-schedule` (pure formatting helpers such as `GUI_FormatScheduleLine`),
+`build/test-layout` (the dashboard's right-hand panel geometry: 3 schedule rows and 4 food rows
+must fit 800×480 with the 320×20 / 152×20 host bitmaps) and `build/test-rle` (the firmware RLE
+decoder in `EPD/EPD_rle.c`). The RLE vectors in
 `tests/rle_vectors.h` are generated from the web reference encoder, so after touching
 `html/js/rle.js` regenerate them with `node tests/gen_rle_vectors.js > tests/rle_vectors.h`.
 `tests/render_schedule_panel.sh` renders the dashboard headlessly (SDL dummy driver), crops the
