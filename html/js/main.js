@@ -1,8 +1,9 @@
 let bleDevice, gattServer;
-let epdService, epdCharacteristic;
-let startTime, msgIndex, appVersion;
+let epdService, epdChar;
+let startTime, msgIndex;
 let canvas, ctx, textDecoder;
 let paintManager, cropManager;
+let rleSupport, debugMode;
 
 const EpdCmd = {
   SET_PINS: 0x00,
@@ -176,6 +177,15 @@ const canvasSizes = [
   { name: '7.3E6_800_480', width: 800, height: 480 },
 ];
 
+let chain = Promise.resolve();
+
+// 串行化 BLE 写入：不出队就落队列，前一个操作失败也不能把整条链卡死
+function enqueue(operation) {
+  const result = chain.then(operation);
+  chain = result.catch(() => {});
+  return result;
+}
+
 function hex2bytes(hex) {
   for (var bytes = [], c = 0; c < hex.length; c += 2)
     bytes.push(parseInt(hex.substr(c, 2), 16));
@@ -197,13 +207,14 @@ function intToHex(intIn) {
 function resetVariables() {
   gattServer = null;
   epdService = null;
-  epdCharacteristic = null;
+  epdChar = null;
   msgIndex = 0;
+  rleSupport = false;
   document.getElementById("log").value = '';
 }
 
 async function write(cmd, data, withResponse = true) {
-  if (!epdCharacteristic) {
+  if (!epdChar) {
     addLog("服务不可用，请检查蓝牙连接");
     return false;
   }
@@ -213,33 +224,57 @@ async function write(cmd, data, withResponse = true) {
     if (data instanceof Uint8Array) data = Array.from(data);
     payload.push(...data)
   }
-  addLog(bytes2hex(payload), '⇑');
-  try {
-    if (withResponse)
-      await epdCharacteristic.writeValueWithResponse(Uint8Array.from(payload));
-    else
-      await epdCharacteristic.writeValueWithoutResponse(Uint8Array.from(payload));
-  } catch (e) {
-    console.error(e);
-    if (e.message) addLog("write: " + e.message);
-    return false;
-  }
-  return true;
+  return enqueue(async function() {
+    if (debugMode) addLog(bytes2hex(payload), '⇑');
+    try {
+      if (withResponse)
+        await epdChar.writeValueWithResponse(Uint8Array.from(payload));
+      else
+        await epdChar.writeValueWithoutResponse(Uint8Array.from(payload));
+      return true;
+    } catch (e) {
+      console.error(e);
+      if (e.message) addLog("write: " + e.message);
+      return false;
+    }
+  });
 }
 
 async function writeImage(data, step = 'bw') {
   const chunkSize = document.getElementById('mtusize').value - 2;
   const interleavedCount = document.getElementById('interleavedcount').value;
-  const count = Math.round(data.length / chunkSize);
-  let chunkIdx = 0;
   let noReplyCount = interleavedCount;
+  let totalRleLength = 0;
+  const stepText = step === 'bw' ? '数据块' : '红色块';
 
-  for (let i = 0; i < data.length; i += chunkSize) {
-    let currentTime = (new Date().getTime() - startTime) / 1000.0;
-    setStatus(`${step == 'bw' ? '黑白' : '颜色'}块: ${chunkIdx + 1}/${count + 1}, 总用时: ${currentTime}s`);
+  // Use RLE only when its complete encoded stream is smaller than the
+  // original data. Each RLE chunk contains complete codes.
+  const rleChunks = rleSupport ? rleCompressMTU(data, chunkSize) : null;
+  const rleLength = rleChunks ? rleChunks.reduce((total, chunk) => total + chunk.length, 0) : data.length;
+  const useRle = rleSupport && rleLength < data.length;
+  const totalChunks = useRle ? rleChunks.length : Math.ceil(data.length / chunkSize);
+
+  for (let i = 0; i < totalChunks; i++) {
+    let chunk;
+    if (useRle) {
+      chunk = rleChunks[i];
+      totalRleLength += chunk.length;
+    } else {
+      const off = i * chunkSize;
+      chunk = data.slice(off, off + chunkSize);
+    }
+
+    const currentTime = (new Date().getTime() - startTime) / 1000.0;
+    setStatus(`${stepText}: ${i + 1}/${totalChunks}, 总用时: ${currentTime}s`);
+
     const payload = [
-      (step == 'bw' ? 0x0F : 0x00) | (i == 0 ? 0x00 : 0xF0),
-      ...data.slice(i, i + chunkSize),
+      rleSupport
+        ?
+        (step === 'bw' ? 0x00 : 0x01) | (i === 0 ? 0x02 : 0x00) | (useRle ? 0x04 : 0x00)
+        :
+        (step === 'bw' ? 0x0F : 0x00) | (i === 0 ? 0x00 : 0xF0)
+      ,
+      ...chunk,
     ];
     if (noReplyCount > 0) {
       await write(EpdCmd.WRITE_IMG, payload, false);
@@ -248,7 +283,6 @@ async function writeImage(data, step = 'bw') {
       await write(EpdCmd.WRITE_IMG, payload, true);
       noReplyCount = interleavedCount;
     }
-    chunkIdx++;
   }
 }
 
@@ -270,10 +304,9 @@ async function syncTime(mode) {
     -(new Date().getTimezoneOffset() / 60),
     mode
   ]);
-  if (await write(EpdCmd.SET_TIME, data)) {
-    addLog("时间已同步！");
-    addLog("屏幕刷新完成前请不要操作。");
-  }
+  await write(EpdCmd.SET_TIME, data);
+  addLog("时间已同步！");
+  addLog("屏幕刷新完成前请不要操作。");
 }
 
 async function clearScreen() {
@@ -351,14 +384,14 @@ async function sendimg() {
     const halfLength = Math.floor(processedData.length / 2);
     const blackWhiteData = processedData.slice(0, halfLength);
     const redWhiteData = processedData.slice(halfLength);
-    if (epdDriverSelect.value === '08' || epdDriverSelect.value === '09') {
+    if (['08', '09', '0e', '0f'].includes(epdDriverSelect.value)) {
       await writeImage(convertUC8159(blackWhiteData, redWhiteData), 'bw');
     } else {
       await writeImage(blackWhiteData, 'bw');
       await writeImage(redWhiteData, 'red');
     }
   } else if (ditherMode === 'blackWhiteColor') {
-    if (epdDriverSelect.value === '08' || epdDriverSelect.value === '09') {
+    if (['08', '09', '0e', '0f'].includes(epdDriverSelect.value)) {
       const emptyData = new Uint8Array(processedData.length).fill(0xFF);
       await writeImage(convertUC8159(processedData, emptyData), 'bw');
     } else {
@@ -460,8 +493,9 @@ async function preConnect() {
     resetVariables();
     try {
       bleDevice = await navigator.bluetooth.requestDevice({
-        optionalServices: ['62750001-d828-918d-fb46-b6c11c675aec'],
-        acceptAllDevices: true
+        filters: [
+          { services: ['62750001-d828-918d-fb46-b6c11c675aec'] }
+        ],
       });
     } catch (e) {
       console.error(e);
@@ -489,7 +523,7 @@ async function reConnect() {
 function handleNotify(value, idx) {
   const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   if (idx == 0) {
-    addLog(`收到配置：${bytes2hex(data)}`);
+    if (debugMode) addLog(`收到配置：${bytes2hex(data)}`);
     const epdpins = document.getElementById("epdpins");
     const epddriver = document.getElementById("epddriver");
     epdpins.value = bytes2hex(data.slice(0, 7));
@@ -504,14 +538,17 @@ function handleNotify(value, idx) {
     const dashboardStatus = document.getElementById('dashboard-status');
     if (dashboardStatus) dashboardStatus.textContent = result;
   } else {
-    if (textDecoder == null) textDecoder = new TextDecoder();
     const msg = textDecoder.decode(data);
-    addLog(msg, '⇓');
+    if (debugMode) addLog(msg, '⇓');
     if (msg.startsWith('mtu=') && msg.length > 4) {
       const mtuSize = parseInt(msg.substring(4));
       document.getElementById('mtusize').value = mtuSize;
-      addLog(`MTU 已更新为: ${mtuSize}`);
-    } else if (msg.startsWith('t=') && msg.length > 2) {
+      if (debugMode) addLog(`MTU 已更新为: ${mtuSize}`);
+      if (msg.includes('rle=1')) {
+        rleSupport = true;
+        if (debugMode) addLog('已开启 RLE 压缩传输支持');
+      }
+    } else if (debugMode && msg.startsWith('t=') && msg.length > 2) {
       const t = parseInt(msg.substring(2)) + new Date().getTimezoneOffset() * 60;
       addLog(`远端时间: ${new Date(t * 1000).toLocaleString()}`);
       addLog(`本地时间: ${new Date().toLocaleString()}`);
@@ -520,16 +557,13 @@ function handleNotify(value, idx) {
 }
 
 async function connect() {
-  if (bleDevice == null || epdCharacteristic != null) return;
+  if (bleDevice == null || epdChar != null) return;
 
   try {
     addLog("正在连接: " + bleDevice.name);
     gattServer = await bleDevice.gatt.connect();
-    addLog('  找到 GATT Server');
     epdService = await gattServer.getPrimaryService('62750001-d828-918d-fb46-b6c11c675aec');
-    addLog('  找到 EPD Service');
-    epdCharacteristic = await epdService.getCharacteristic('62750002-d828-918d-fb46-b6c11c675aec');
-    addLog('  找到 Characteristic');
+    epdChar = await epdService.getCharacteristic('62750002-d828-918d-fb46-b6c11c675aec');
   } catch (e) {
     console.error(e);
     if (e.message) addLog("connect: " + e.message);
@@ -538,16 +572,17 @@ async function connect() {
   }
 
   try {
-    const versionCharacteristic = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
-    const versionData = await versionCharacteristic.readValue();
-    appVersion = versionData.getUint8(0);
-    addLog(`固件版本: 0x${appVersion.toString(16)}`);
+    const versionChar = await epdService.getCharacteristic('62750003-d828-918d-fb46-b6c11c675aec');
+    const versionData = await versionChar.readValue();
+    const data = new Uint8Array(versionData.buffer, versionData.byteOffset, versionData.byteLength);
+    if (data.length > 1)
+      addLog(`固件版本: ${textDecoder.decode(data)}`);
+    else if (data.length === 1)
+      addLog(`固件版本: ${data[0] >> 4}.${data[0] & 0x0f}`);
+    else
+      addLog('无法获取固件版本');
   } catch (e) {
     console.error(e);
-    appVersion = 0x15;
-  }
-
-  if (appVersion < 0x16) {
     const oldURL = "https://tsl0922.github.io/EPD-nRF5/v1.5";
     alert("!!!注意!!!\n当前固件版本过低，可能无法正常使用部分功能，建议升级到最新版本。");
     if (confirm('是否访问旧版本上位机？')) location.href = oldURL;
@@ -557,8 +592,8 @@ async function connect() {
   }
 
   try {
-    await epdCharacteristic.startNotifications();
-    epdCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
+    await epdChar.startNotifications();
+    epdChar.addEventListener('characteristicvaluechanged', (event) => {
       handleNotify(event.target.value, msgIndex++);
     });
   } catch (e) {
@@ -750,9 +785,9 @@ function initEventHandlers() {
 function checkDebugMode() {
   const link = document.getElementById('debug-toggle');
   const urlParams = new URLSearchParams(window.location.search);
-  const debugMode = urlParams.get('debug');
+  debugMode = urlParams.get('debug') === 'true';
 
-  if (debugMode === 'true') {
+  if (debugMode) {
     document.body.classList.add('dark-mode');
     link.innerHTML = '正常模式';
     link.setAttribute('href', window.location.pathname);
@@ -783,7 +818,7 @@ function setDashboardExampleDates() {
 }
 
 document.body.onload = () => {
-  textDecoder = null;
+  textDecoder = new TextDecoder();
   canvas = document.getElementById('canvas');
   ctx = canvas.getContext("2d");
 

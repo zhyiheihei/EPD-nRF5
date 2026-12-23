@@ -188,9 +188,7 @@ void UC81xx_WriteImage(epd_model_t* epd, uint8_t* black, uint8_t* color, uint16_
 }
 
 #if 0  // Legacy full-screen RAM streaming is excluded.
-void UC81xx_WriteRam(epd_model_t* epd, uint8_t cfg, uint8_t* data, uint8_t len) {
-    bool begin = (cfg >> 4) == 0x00;
-    bool black = (cfg & 0x0F) == 0x0F;
+void UC81xx_WriteRam(epd_model_t* epd, bool begin, bool black, uint8_t* data, uint8_t len) {
     if (begin && black) UC81xx_SetWindow(epd, 0, 0, epd->width, epd->height);
     if (begin) {
         EPD_WriteCmd(black ? UC81xx_DTM1 : UC81xx_DTM2);
@@ -222,11 +220,19 @@ static const epd_driver_t epd_drv_uc81xx = {
 const epd_model_t epd_uc8176_420_bw = {UC8176_420_BW, COLOR_BW, &epd_drv_uc81xx, DRV_IC_UC8176, 400, 300};
 // UC8176 400x300 Black/White/Red
 const epd_model_t epd_uc8176_420_bwr = {UC8176_420_BWR, COLOR_BWR, &epd_drv_uc81xx, DRV_IC_UC8176, 400, 300};
+// UC8159 600x448 Black/White
+const epd_model_t epd_uc8159_583_bw = {UC8159_583_LOW_BW, COLOR_BW, &epd_drv_uc81xx, DRV_IC_UC8159, 600, 448};
+// UC8159 600x448 Black/White/Red
+const epd_model_t epd_uc8159_583_bwr = {UC8159_583_LOW_BWR, COLOR_BWR, &epd_drv_uc81xx, DRV_IC_UC8159, 600, 448};
 // UC8159 640x384 Black/White
 const epd_model_t epd_uc8159_750_bw = {UC8159_750_LOW_BW, COLOR_BW, &epd_drv_uc81xx, DRV_IC_UC8159, 640, 384};
 // UC8159 640x384 Black/White/Red
 const epd_model_t epd_uc8159_750_bwr = {UC8159_750_LOW_BWR, COLOR_BWR, &epd_drv_uc81xx, DRV_IC_UC8159, 640, 384};
-// UC8179 800x480 Black/White/Red
+// UC8179 648x480 Black/White
+const epd_model_t epd_uc8179_583_bw = {UC8179_583_BW, COLOR_BW, &epd_drv_uc81xx, DRV_IC_UC8179, 648, 480};
+// UC8179 648x480 Black/White/Red
+const epd_model_t epd_uc8179_583_bwr = {UC8179_583_BWR, COLOR_BWR, &epd_drv_uc81xx, DRV_IC_UC8179, 648, 480};
+// UC8179 800x480 Black/White
 const epd_model_t epd_uc8179_750_bw = {UC8179_750_BW, COLOR_BW, &epd_drv_uc81xx, DRV_IC_UC8179, 800, 480};
 // UC8179 800x480 Black/White/Red
 const epd_model_t epd_uc8179_750_bwr = {UC8179_750_BWR, COLOR_BWR, &epd_drv_uc81xx, DRV_IC_UC8179, 800, 480};

@@ -131,19 +131,23 @@ typedef enum {
 
 // Do not change the existing IDs!
 typedef enum {
-    UC8176_420_BW = 1,
-    UC8176_420_BWR = 3,
-    SSD1619_420_BWR = 2,
-    SSD1619_420_BW = 4,
-    JD79668_420_BWRY = 5,
-    UC8179_750_BW = 6,
-    UC8179_750_BWR = 7,
-    UC8159_750_LOW_BW = 8,
-    UC8159_750_LOW_BWR = 9,
-    SSD1677_750_HD_BW = 10,
-    SSD1677_750_HD_BWR = 11,
-    JD79665_750_BWRY = 12,
-    JD79665_583_BWRY = 13,
+    UC8176_420_BW = 0x01,
+    UC8176_420_BWR = 0x03,
+    SSD1619_420_BWR = 0x02,
+    SSD1619_420_BW = 0x04,
+    JD79668_420_BWRY = 0x05,
+    UC8179_750_BW = 0x06,
+    UC8179_750_BWR = 0x07,
+    UC8159_750_LOW_BW = 0x08,
+    UC8159_750_LOW_BWR = 0x09,
+    SSD1677_750_HD_BW = 0x0a,
+    SSD1677_750_HD_BWR = 0x0b,
+    JD79665_750_BWRY = 0x0c,
+    JD79665_583_BWRY = 0x0d,
+    UC8159_583_LOW_BWR = 0x0e,
+    UC8159_583_LOW_BW = 0x0f,
+    UC8179_583_BWR = 0x10,
+    UC8179_583_BW = 0x11,
 } epd_model_id_t;
 
 struct epd_driver;
@@ -166,7 +170,7 @@ typedef struct epd_driver {
     void (*clear)(epd_model_t* epd, bool refresh); /**< Clear screen */
     void (*write_image)(epd_model_t* epd, uint8_t* black, uint8_t* color, uint16_t x, uint16_t y, uint16_t w,
                         uint16_t h);                                              /**< write image */
-    void (*write_ram)(epd_model_t* epd, uint8_t cfg, uint8_t* data, uint8_t len); /* write data to epd ram */
+    void (*write_ram)(epd_model_t* epd, bool begin, bool black, uint8_t* data, uint8_t len); /* write data to epd ram */
     void (*refresh)(epd_model_t* epd);     /**< Sends the image buffer in RAM to e-Paper and displays */
     void (*refresh_partial)(epd_model_t* epd, uint16_t x, uint16_t y, uint16_t w, uint16_t h); /**< 局部刷新（NULL = 不支持） */
     void (*sleep)(epd_model_t* epd);       /**< Enter sleep mode */

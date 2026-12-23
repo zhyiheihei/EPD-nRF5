@@ -6,7 +6,7 @@
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define BUFFER_SIZE 128
 
-extern void app_feed_wdt(void); // Feed the watchdog timer (main.c)
+extern void app_feed_wdt(void);  // Feed the watchdog timer (main.c)
 
 // GPIO Pins
 static uint32_t EPD_MOSI_PIN = 5;
