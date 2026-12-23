@@ -33,7 +33,7 @@ OTA_ZIP := $(FW_BASE)-uc8179-v$(VER_TAG)-ota.zip
 
 SRCS = \
 	main.c \
-	EPD/EPD_config.c EPD/EPD_driver.c EPD/EPD_service.c EPD/UC81xx.c EPD/SSD16xx.c \
+	EPD/EPD_config.c EPD/EPD_driver.c EPD/EPD_service.c EPD/EPD_rle.c EPD/UC81xx.c EPD/SSD16xx.c \
 	GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/fonts.c GUI/GUI.c GUI/Lunar.c \
 	$(SDK52)/components/ble/common/ble_advdata.c \
 	$(SDK52)/components/ble/ble_advertising/ble_advertising.c \

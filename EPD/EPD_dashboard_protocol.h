@@ -47,6 +47,8 @@ enum {
     EPD_DASH_BITMAP_BEGIN = 0x01,
     EPD_DASH_BITMAP_END = 0x02,
     EPD_DASH_BITMAP_INVERT = 0x04,
+    // payload 是 RLE 码流：解压后大小才算 offset/received 的增量，CRC 仍按解压后字节算
+    EPD_DASH_BITMAP_RLE = 0x08,
 };
 
 enum {
@@ -57,6 +59,7 @@ enum {
     EPD_DASH_FEATURE_LOCAL_ICONS = 1u << 4,
     EPD_DASH_FEATURE_SYNC_TIME = 1u << 5,
     EPD_DASH_FEATURE_PARTIAL_REFRESH = 1u << 6,
+    EPD_DASH_FEATURE_RLE = 1u << 7,
 };
 
 enum {

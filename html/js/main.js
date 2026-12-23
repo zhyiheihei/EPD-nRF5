@@ -70,6 +70,22 @@ function renderTextBitmap(text, width, height) {
   return bitmap;
 }
 
+// 一段 RLE 码流解压后多少字节（offset 按解压后位置递进，不是码流长度）
+function rleDecodedLength(codes) {
+  let length = 0;
+  for (let i = 0; i < codes.length;) {
+    const control = codes[i];
+    if (control & 0x80) {
+      length += (control & 0x7f) + 3;
+      i += 2;
+    } else {
+      length += control + 1;
+      i += control + 2;
+    }
+  }
+  return length;
+}
+
 async function sendDashboardBitmap(tx, asset, text, width) {
   const height = 20;
   const bitmap = renderTextBitmap(text, width, height);
@@ -80,15 +96,32 @@ async function sendDashboardBitmap(tx, asset, text, width) {
   // six bytes for data, plus the CRC on the final packet).
   const chunkSize = Math.min(6, Math.max(1, mtu - 14));
   const crc = crc16ccitt(bitmap);
-  for (let offset = 0; offset < bitmap.length; offset += chunkSize) {
-    const end = Math.min(offset + chunkSize, bitmap.length);
-    const flags = (offset === 0 ? 1 : 0) | (end === bitmap.length ? 2 : 0);
+
+  // 压缩后更短才用 RLE；每帧必须是完整码流，所以按码边界切（见 rle.js）
+  const compressed = rleSupport ? rleCompressMTU(bitmap, chunkSize) : null;
+  const compressedLength = compressed ? compressed.reduce((total, chunk) => total + chunk.length, 0) : bitmap.length;
+  const useRle = compressed !== null && compressedLength < bitmap.length;
+
+  const frames = [];
+  if (useRle) {
+    let offset = 0;
+    for (const chunk of compressed) {
+      frames.push({ offset, data: chunk });
+      offset += rleDecodedLength(chunk);
+    }
+  } else {
+    for (let offset = 0; offset < bitmap.length; offset += chunkSize)
+      frames.push({ offset, data: bitmap.slice(offset, offset + chunkSize) });
+  }
+
+  for (const [index, frame] of frames.entries()) {
+    const flags = (index === 0 ? 1 : 0) | (index === frames.length - 1 ? 2 : 0) | (useRle ? 8 : 0);
     const header = [1, tx, asset, flags];
     pushBE16(header, width);
     header.push(height);
     pushBE16(header, bitmap.length);
-    pushBE16(header, offset);
-    const packet = [...header, ...bitmap.slice(offset, end)];
+    pushBE16(header, frame.offset);
+    const packet = [...header, ...frame.data];
     if (flags & 2) pushBE16(packet, crc);
     if (!await write(EpdCmd.DASH_BITMAP, Uint8Array.from(packet), true)) throw new Error('字符位图发送失败');
   }

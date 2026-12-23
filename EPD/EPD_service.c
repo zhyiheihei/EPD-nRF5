@@ -19,6 +19,7 @@
 #include "main.h"
 #include "nrf_delay.h"
 #include "nrf_gpio.h"
+#include "EPD_rle.h"
 #include "nrf_log.h"
 #include "nrf_pwr_mgmt.h"
 #include "sdk_macros.h"
@@ -41,30 +42,6 @@ typedef struct {
     gui_schedule_t schedules[EPD_DASH_MAX_SCHEDULES];
     gui_food_t foods[EPD_DASH_MAX_FOODS];
 } epd_dashboard_data_t;
-
-static uint32_t rle_decompress_from(const uint8_t* src, uint32_t src_len, uint32_t* src_pos, uint8_t* dst,
-                                    uint32_t dst_len) {
-    uint32_t dst_pos = 0;
-    while (*src_pos < src_len && dst_pos < dst_len) {
-        uint8_t control = src[*src_pos];  // peek, don't consume yet
-        if (control & 0x80) {             // repeat run
-            uint32_t count = (control & 0x7F) + 3;
-            if (*src_pos + 1 >= src_len) break;    // need value byte
-            if (dst_pos + count > dst_len) break;  // won't fit — retry later
-            (*src_pos)++;                          // consume control
-            (*src_pos)++;                          // consume value
-            uint8_t value = src[*src_pos - 1];
-            for (uint32_t j = 0; j < count; j++) dst[dst_pos++] = value;
-        } else {  // literal run
-            uint32_t count = control + 1;
-            if (*src_pos + 1 + count > src_len) break;  // need all literal bytes
-            if (dst_pos + count > dst_len) break;       // won't fit — retry later
-            (*src_pos)++;                               // consume control
-            for (uint32_t j = 0; j < count; j++) dst[dst_pos++] = src[(*src_pos)++];
-        }
-    }
-    return dst_pos;
-}
 
 static epd_dashboard_data_t m_dashboard;
 static epd_dashboard_data_t m_dashboard_staging;
@@ -228,7 +205,8 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
                                 EPD_DASH_MAX_FOODS, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
             uint16_t features = EPD_DASH_FEATURE_METADATA | EPD_DASH_FEATURE_BITMAPS | EPD_DASH_FEATURE_CRC16 |
                                 EPD_DASH_FEATURE_TRANSACTION | EPD_DASH_FEATURE_LOCAL_ICONS |
-                                EPD_DASH_FEATURE_SYNC_TIME | EPD_DASH_FEATURE_PARTIAL_REFRESH;
+                                EPD_DASH_FEATURE_SYNC_TIME | EPD_DASH_FEATURE_PARTIAL_REFRESH |
+                                EPD_DASH_FEATURE_RLE;
             dash_put16(&caps[4], EPD_DASH_MAX_BITMAP_BYTES);
             dash_put16(&caps[6], features);
             dash_put16(&caps[8], p_epd->max_data_len);
@@ -302,9 +280,12 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
             uint16_t width = dash_be16(&p_data[5]), total = dash_be16(&p_data[8]), offset = dash_be16(&p_data[10]);
             uint16_t crc_bytes = flags & EPD_DASH_BITMAP_END ? 2 : 0;
             uint16_t chunk = length - 12 - crc_bytes;
+            bool rle = (flags & EPD_DASH_BITMAP_RLE) != 0;
             uint16_t x, y;
+            // RLE 帧的 chunk 是压缩后长度，只能拿 offset 卡边界
             if (!dash_asset_position(asset, &x, &y) || total == 0 || total > EPD_DASH_MAX_BITMAP_BYTES ||
-                total != ((width + 7) / 8) * height || offset + chunk > total) {
+                total != ((width + 7) / 8) * height || chunk == 0 || offset >= total ||
+                (!rle && offset + chunk > total)) {
                 dash_response(p_epd, tx, EPD_CMD_DASH_BITMAP, EPD_DASH_STATUS_BAD_BITMAP, NULL, 0);
                 break;
             }
@@ -323,9 +304,23 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
                 dash_response(p_epd, tx, EPD_CMD_DASH_BITMAP, EPD_DASH_STATUS_BAD_BITMAP, NULL, 0);
                 break;
             }
-            memcpy(&m_dashboard_bitmap.data[offset], &p_data[12], chunk);
-            m_dashboard_bitmap.crc = dash_crc16(m_dashboard_bitmap.crc, &p_data[12], chunk);
-            m_dashboard_bitmap.received += chunk;
+            uint16_t data_len = chunk;
+            if (rle) {
+                uint32_t src_pos = 0;
+                data_len = (uint16_t)EPD_RleDecompress(&p_data[12], chunk, &src_pos, &m_dashboard_bitmap.data[offset],
+                                                       total - offset);
+                // 帧内必须是完整码流：残留半个码说明发送方在码中间切的
+                if (src_pos != chunk || data_len == 0) {
+                    memset(&m_dashboard_bitmap, 0, sizeof(m_dashboard_bitmap));
+                    dash_response(p_epd, tx, EPD_CMD_DASH_BITMAP, EPD_DASH_STATUS_BAD_BITMAP, NULL, 0);
+                    break;
+                }
+            } else {
+                memcpy(&m_dashboard_bitmap.data[offset], &p_data[12], chunk);
+            }
+            // CRC 与 received 都按解压后的字节算，发送方因此只需对原图算一次 CRC
+            m_dashboard_bitmap.crc = dash_crc16(m_dashboard_bitmap.crc, &m_dashboard_bitmap.data[offset], data_len);
+            m_dashboard_bitmap.received += data_len;
             if (flags & EPD_DASH_BITMAP_END) {
                 uint16_t expected_crc = dash_be16(&p_data[length - 2]);
                 if (m_dashboard_bitmap.received != total || m_dashboard_bitmap.crc != expected_crc) {
@@ -518,7 +513,7 @@ static void epd_service_on_write(ble_epd_t* p_epd, uint8_t* p_data, uint16_t len
             if (rle) {
                 while (src_pos < data_len) {
                     app_feed_wdt();
-                    uint32_t out_len = rle_decompress_from(&p_data[2], data_len, &src_pos, rle_out, sizeof(rle_out));
+                    uint32_t out_len = EPD_RleDecompress(&p_data[2], data_len, &src_pos, rle_out, sizeof(rle_out));
                     if (out_len == 0) break;
                     if (p_epd->epd) p_epd->epd->drv->write_ram(p_epd->epd, begin, black, rle_out, (uint16_t)out_len);
                     begin = false;

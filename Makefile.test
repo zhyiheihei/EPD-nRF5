@@ -1,13 +1,25 @@
 CC ?= gcc
-# 宿主机单测：只编 GUI.c 的纯格式化逻辑（不含 SDL/渲染）
-SRCS = GUI/GUI.c GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/fonts.c GUI/Lunar.c tests/test_schedule_format.c
-CFLAGS = -O1 -Wall -IGUI -I. -D__HEAP_SIZE=32768
+# 宿主机单测：GUI.c 的纯格式化逻辑（不含 SDL/渲染）+ 固件 RLE 解压
+GUI_SRCS = GUI/GUI.c GUI/Adafruit_GFX.c GUI/u8g2_font.c GUI/fonts.c GUI/Lunar.c tests/test_schedule_format.c
+RLE_SRCS = EPD/EPD_rle.c tests/test_rle.c
+CFLAGS = -O1 -Wall -IGUI -IEPD -Itests -I. -D__HEAP_SIZE=32768
 
-test:
-	$(CC) $(CFLAGS) -o build/test-schedule $(SRCS) -lm
+test: build/test-schedule build/test-rle tests/rle_vectors.h
 	./build/test-schedule
+	./build/test-rle
+	node tests/check_dashboard_frames.mjs
+
+build/test-schedule: $(GUI_SRCS)
+	$(CC) $(CFLAGS) -o $@ $(GUI_SRCS) -lm
+
+build/test-rle: $(RLE_SRCS) tests/rle_vectors.h
+	$(CC) $(CFLAGS) -o $@ $(RLE_SRCS)
+
+# 测试向量由网页参考实现生成：改了 html/js/rle.js 就重新生成
+tests/rle_vectors.h: html/js/rle.js tests/gen_rle_vectors.js
+	node tests/gen_rle_vectors.js > $@
 
 clean:
-	rm -f build/test-schedule
+	rm -f build/test-schedule build/test-rle
 
 .PHONY: test clean
